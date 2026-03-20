@@ -426,6 +426,7 @@
       <p class="tagline">Drop a PDF, get clean Markdown. 100% in-browser, zero uploads.</p>
       <div class="badges">
         <span class="badge highlight">PDF</span>
+        <span class="badge highlight">OCR</span>
         <span class="badge">TXT</span>
         <span class="badge">HTML</span>
         <span class="badge">DOCX</span>
@@ -456,6 +457,10 @@
       <div class="setting">
         <input type="checkbox" id="optPageBreaks" />
         <label for="optPageBreaks">Page break markers</label>
+      </div>
+      <div class="setting">
+        <input type="checkbox" id="optOcr" checked />
+        <label for="optOcr">OCR fallback (scanned PDFs)</label>
       </div>
     </div>
 
@@ -497,6 +502,7 @@
         <div class="stat-item">Headings: <span id="statHeadings">0</span></div>
         <div class="stat-item">Pages: <span id="statPages">0</span></div>
         <div class="stat-item">Size: <span id="statSize">0 B</span></div>
+        <div class="stat-item" id="statOcrWrap" style="display:none">Mode: <span id="statOcr" style="color:var(--orange)">OCR</span></div>
       </div>
     </div>
   </div>
@@ -585,7 +591,31 @@
       }
     }
 
-    // ── PDF conversion ──
+    // ── Tesseract.js lazy loader ──
+    let tesseractWorker = null;
+    async function getTesseractWorker() {
+      if (tesseractWorker) return tesseractWorker;
+      showProgress("Loading OCR engine (first time, ~15MB)...", 15);
+      const { createWorker } = await import("https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.esm.min.js");
+      tesseractWorker = await createWorker("eng", 1, {
+        workerPath: "https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/worker.min.js",
+        corePath: "https://cdn.jsdelivr.net/npm/tesseract.js-core@5/tesseract-core.wasm.js",
+      });
+      return tesseractWorker;
+    }
+
+    // ── Render PDF page to canvas for OCR ──
+    async function renderPageToCanvas(page, scale = 2) {
+      const viewport = page.getViewport({ scale });
+      const canvas = document.createElement("canvas");
+      canvas.width = viewport.width;
+      canvas.height = viewport.height;
+      const ctx = canvas.getContext("2d");
+      await page.render({ canvasContext: ctx, viewport }).promise;
+      return canvas;
+    }
+
+    // ── PDF conversion with OCR fallback ──
     async function convertPdf(file) {
       const arrayBuffer = await file.arrayBuffer();
       showProgress("Loading PDF...", 20);
@@ -593,16 +623,47 @@
       const numPages = pdf.numPages;
       const opts = getOptions();
       const lines = [];
+      let usedOcr = false;
+
+      // First pass: try text extraction on all pages, track which are empty
+      const pages = [];
+      const emptyPages = [];
 
       for (let i = 1; i <= numPages; i++) {
-        showProgress(`Processing page ${i}/${numPages}...`, 20 + (i / numPages) * 70);
+        showProgress(`Extracting text from page ${i}/${numPages}...`, 20 + (i / numPages) * 30);
         const page = await pdf.getPage(i);
         const textContent = await page.getTextContent();
         const pageLines = extractStructuredText(textContent, opts);
-        if (opts.pageBreaks && i > 1) lines.push("\n---\n");
-        lines.push(...pageLines);
+        pages.push({ page, pageLines, index: i });
+        if (pageLines.filter(l => l.trim()).length === 0) emptyPages.push(i);
       }
 
+      // If most pages are empty and OCR is enabled, use OCR for empty pages
+      const needsOcr = opts.ocr && emptyPages.length > 0 && emptyPages.length >= numPages * 0.5;
+
+      let worker = null;
+      if (needsOcr) {
+        usedOcr = true;
+        worker = await getTesseractWorker();
+      }
+
+      for (const { page, pageLines, index } of pages) {
+        if (opts.pageBreaks && index > 1) lines.push("\n---\n");
+
+        if (needsOcr && emptyPages.includes(index)) {
+          // OCR this page
+          showProgress(`OCR page ${index}/${numPages}...`, 50 + (index / numPages) * 45);
+          const canvas = await renderPageToCanvas(page);
+          const { data: { text } } = await worker.recognize(canvas);
+          const ocrLines = text.split("\n").filter(l => l.trim());
+          lines.push(...ocrLines);
+        } else {
+          lines.push(...pageLines);
+        }
+      }
+
+      // Show OCR badge if used
+      document.getElementById("statOcrWrap").style.display = usedOcr ? "block" : "none";
       document.getElementById("statPages").textContent = numPages;
       return postProcess(lines.join("\n"), opts);
     }
@@ -854,6 +915,7 @@
         lists: document.getElementById("optLists").checked,
         trim: document.getElementById("optTrimWhitespace").checked,
         pageBreaks: document.getElementById("optPageBreaks").checked,
+        ocr: document.getElementById("optOcr").checked,
       };
     }
 

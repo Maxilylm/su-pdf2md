@@ -2,7 +2,7 @@
 
 > Drop a PDF and get clean, structured Markdown — entirely in the browser, no uploads.
 
-**[Live demo](https://su-pdf2md.vercel.app)**
+**[Live demo](https://pdf2md-mlx.vercel.app)**
 
 PDF2MD converts documents to clean Markdown without ever sending them to a server. It extracts text with PDF.js, then detects structure — headings, lists, paragraphs, and tables — and emits readable Markdown. For scanned or image-only PDFs it falls back to in-browser OCR via Tesseract.js. Everything runs client-side, so files stay private on your machine.
 
@@ -33,4 +33,4 @@ No environment variables are required.
 
 ---
 
-Part of a series of 91 small web apps. [Browse them all](https://su-slopmachine.vercel.app).
+Part of a series of 91 small web apps. [Browse them all](https://lorenzoylosada.vercel.app).

@@ -6,3 +6,7 @@ dist
 .attempts
 .DS_Store
 .vercel
+node_modules/
+dist/
+.next/
+.claude/
